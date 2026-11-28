@@ -512,11 +512,35 @@ pub(crate) fn program_command(program: &Path, workspace: &Path) -> Result<Comman
         // Steam's Proton script: its prefix lives in STEAM_COMPAT_DATA_PATH.
         let data = workspace.join("proton");
         let _ = std::fs::create_dir_all(&data);
-        c.env("STEAM_COMPAT_DATA_PATH", &data);
-        if let Some(steam) = steam_root() {
-            c.env("STEAM_COMPAT_CLIENT_INSTALL_PATH", steam);
+        let steam = steam_root();
+        let proton_env = |c: &mut Command| {
+            c.env("STEAM_COMPAT_DATA_PATH", &data);
+            if let Some(steam) = &steam {
+                c.env("STEAM_COMPAT_CLIENT_INSTALL_PATH", steam);
+            }
+        };
+        // `run` sets the prefix up (DXVK, vkd3d-proton) but goes through steam.exe, which
+        // drops a console program's output; `runinprefix` keeps it but sets nothing up.
+        // So the prefix is set up once with `run wineboot`, then every program uses `runinprefix`.
+        if !data.join("version").is_file() || !data.join("pfx").is_dir() {
+            let mut setup = Command::new(&runner);
+            proton_env(&mut setup);
+            setup
+                .args(["run", "wineboot"])
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null());
+            let ready = setup.status().is_ok_and(|status| status.success());
+            if !ready {
+                return Err(format!(
+                    "Proton ({}) could not set up its prefix in {}.",
+                    runner.display(),
+                    data.display()
+                ));
+            }
         }
-        c.arg("run");
+        proton_env(&mut c);
+        c.arg("runinprefix");
     }
     c.arg(program);
     Ok(c)
